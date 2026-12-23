@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Lab 4 U-Net segmentation</title>
+<meta name="description" content="U-Net binary segmentation of pedestrians and liver ultrasound images, running in the browser.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#e9eaec,#141517);--ink:light-dark(#0c0c0d,#f1f1f2);--mut:light-dark(#55585e,#a4a7ad);--card:light-dark(#fff,#202226);--line:light-dark(#c9cbd0,#383b41);--acc:#ff4f00}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Geist,system-ui,sans-serif;overflow-x:clip}
+main,header{max-width:1240px;margin:auto;padding:20px 16px}h1{font-size:clamp(30px,5vw,46px);line-height:1.05;font-weight:500;margin:8px 0}h2{font-size:28px;font-weight:500;line-height:1.1;margin:44px 0 10px}h3{margin:20px 0 4px}p,li{max-width:70ch}a{color:inherit}
+.mut{color:var(--mut);font-size:14px}.tabs{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}
+button,.up{font:500 16px Geist,system-ui,sans-serif;min-height:44px;padding:10px 16px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer;display:inline-flex;align-items:center}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg)}button:focus-visible,.up:focus-within{outline:3px solid var(--acc);outline-offset:2px}
+.up input{position:absolute;opacity:0;width:1px}
+.strip{display:flex;gap:8px;overflow-x:auto;padding:4px 4px 10px}.strip button{flex:0 0 112px;height:88px;padding:0;overflow:hidden}.strip img{width:100%;height:100%;object-fit:cover}.strip button[aria-pressed=true]{outline:4px solid var(--acc);outline-offset:-4px}
+.out{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}.out figure{margin:0;background:var(--card)}.out canvas{width:100%;display:block;aspect-ratio:1;background:#000}figcaption{padding:8px 10px;font-size:14px}
+@media(max-width:760px){.out{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.read{display:flex;flex-wrap:wrap;gap:8px 32px;align-items:end;margin:16px 0}.read b{display:block;font-size:34px;font-weight:500;line-height:1.1}
+input[type=range]{width:min(320px,100%);height:44px;accent-color:var(--acc)}#status{min-height:24px}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:15px}td,th{text-align:left;padding:8px 10px 8px 0;border-bottom:1px solid var(--line);vertical-align:top}img.fig{width:100%;max-width:900px;background:#fff;display:block;margin:8px 0}
+</style></head><body>
+<header><h1>U-Net draws the mask, you check it</h1>
+<p>Lab 4, binary semantic segmentation, by Emir Anis. The trained network runs in your browser. Uploaded images stay on your device.</p></header>
+<main style="padding-top:0">
+<div class="tabs" id="tabs"></div>
+<div class="mut">Sample test images. The model never saw these in training. They run from its best case to its worst.</div>
+<div class="strip" id="strip"></div>
+<label class="up" id="uplab">Upload your own image<input type="file" id="file" accept="image/png,image/jpeg,image/webp,image/bmp"></label>
+<p id="status" role="status">Loading the network…</p>
+<div class="out">
+<figure><canvas id="c0"></canvas><figcaption>Original image</figcaption></figure>
+<figure><canvas id="c1"></canvas><figcaption id="gtcap">Ground-truth mask</figcaption></figure>
+<figure><canvas id="c2"></canvas><figcaption>U-Net predicted mask</figcaption></figure>
+<figure><canvas id="c3"></canvas><figcaption id="ovcap">Overlay</figcaption></figure></div>
+<div class="read"><div><b id="dice">–</b>Dice</div><div><b id="iou">–</b>IoU</div><div><b id="area">–</b>of image marked</div>
+<div><label for="thr">Threshold <span id="tv">0.50</span></label><br><input type="range" id="thr" min="0.05" max="0.95" step="0.05" value="0.5"></div></div>
+<h2>Test results</h2>
+<div class="scroll"><table><thead><tr><th>Test set</th><th>Images</th><th>Dice</th><th>IoU</th><th>Pixel accuracy</th></tr></thead><tbody>
+<tr><td>Pedestrians</td><td>26</td><td>0.748</td><td>0.621</td><td>0.912</td></tr>
+<tr><td>Pedestrians, trained with flips</td><td>26</td><td>0.752</td><td>0.616</td><td>0.907</td></tr>
+<tr><td>Liver ultrasound</td><td>110</td><td>0.882</td><td>0.800</td><td>0.960</td></tr></tbody></table></div>
+<p>Dice and IoU are averages over the test images at threshold 0.5. A model that marks nothing would still reach 0.81 pixel accuracy on both sets, so accuracy alone says little here.</p>
+<p class="mut">The demo stores weights in 8 bits to load faster, so its scores can differ slightly from the table.</p>
+<h2>Pedestrians (Penn-Fudan)</h2>
+<img class="fig" src="results/ped_test.jpg" alt="Six test images with ground truth and U-Net prediction"><p class="mut">Street image, ground-truth mask and U-Net mask for six test images, from best to worst.</p>
+<ul><li><b>Missed pedestrians:</b> the two small, distant people in FudanPed00021 are not found.</li>
+<li><b>False positives:</b> a fire hydrant is marked in FudanPed00072 and PennPed00056, and a tree shadow on the wall in PennPed00078.</li>
+<li><b>Boundaries:</b> body outlines are good, but thin parts such as arms and feet get lost, and people standing close together merge.</li>
+<li><b>Labels:</b> in FudanPed00002 the U-Net marks both women, but the ground truth has only one, so the score drops for a correct find.</li></ul>
+<img class="fig" src="results/pedestrian_loss.jpg" alt="Training and validation loss for pedestrians"><p class="mut">The weights from epoch 26, the lowest validation loss, are used.</p>
+<img class="fig" src="results/ped_pairs.jpg" alt="Five images with their original instance masks"><p class="mut">Original masks: 0 is background and each higher number is one person. All of them become 1 for this task.</p>
+<h2>Liver ultrasound</h2>
+<img class="fig" src="results/liver_test.jpg" alt="Six liver ultrasound test images with ground truth and prediction"><p class="mut">Ultrasound image, liver ground truth and U-Net mask for six test images, from best to worst.</p>
+<p>The same U-Net marks the whole liver, not the tumours. The liver is one large region in a similar place each time, and there are 512 training images instead of 118, which likely explains the higher score. The worst case, Benign 36, finds only the upper part of the liver.</p>
+<img class="fig" src="results/liver_loss.jpg" alt="Training and validation loss for liver"><p class="mut">After epoch 11 the validation loss rises while the training loss keeps falling. This is overfitting, so the epoch 11 weights are used.</p>
+<img class="fig" src="results/liver_pairs.jpg" alt="Five ultrasound images with their liver masks"><p class="mut">Five ultrasound images and the liver masks drawn from the annotation outlines.</p>
+<h2>Limitations and one improvement</h2>
+<ul><li>Penn-Fudan has only 170 images. With 26 in the test set, a few hard images move the average.</li>
+<li>At 128 × 128 pixels, distant people are only a few pixels wide.</li>
+<li>The ultrasound files carry no patient IDs. Images of one patient could be in both training and test, which would make the liver score look better than it is.</li></ul>
+<p><b>Improvement tested:</b> random horizontal flips during training. The average barely changed (Dice 0.748 to 0.752), but the worst image rose from 0.28 to 0.52. A next step would be a pretrained encoder or a larger input size.</p>
+<h2>Method</h2><p><a href="Lab4_UNet.ipynb">Notebook with all code and outputs</a></p>
+<p>The Keras U-Net from the lab handout: 32 to 512 filters, 128 × 128 × 3 input, sigmoid output. Adam at 0.001, binary cross-entropy, batch size 8, 30 epochs. The split is 70/15/15 by image. Images are resized with bilinear interpolation and masks with nearest neighbour. Three of the 735 ultrasound images have no liver outline and were left out.</p>
+<p class="mut">Not a medical device. Data: <a href="https://www.cis.upenn.edu/~jshi/ped_html/">Penn-Fudan Pedestrian</a>; <a href="https://doi.org/10.5281/zenodo.7272660">Annotated Ultrasound Liver images</a>, Xu et al. 2022, CC BY 4.0. Model: <a href="https://doi.org/10.1007/978-3-319-24574-4_28">Ronneberger et al. 2015</a>.</p>
+</main>
+<script src="lib/tf.js"></script>
+<script>{
+const N=128,$=i=>document.getElementById(i),KINDS={pedestrian:'Pedestrians',liver:'Liver ultrasound'},M={};
+let kind='pedestrian',cur=null,run=0;
+const say=t=>$('status').textContent=t;
+async function load(k){
+  if(M[k])return M[k];
+  const meta=await(await fetch(`models/${k}.json`)).json();
+  const r=await fetch(`models/${k}-weights.json`);if(!r.ok)throw Error('weights '+r.status);
+  const rd=r.body.getReader(),parts=[];let n=0;
+  for(;;){const{done,value}=await rd.read();if(done)break;parts.push(value);n+=value.length;say(`Loading the network: ${(n/1e6).toFixed(1)} MB of 10.4 MB`)}
+  const txt=atob(JSON.parse(await new Blob(parts).text())),buf=Uint8Array.from(txt,c=>c.charCodeAt(0)).buffer;let o=0;
+  meta.w=meta.layers.map(l=>{ // int8 weights with one scale per output channel
+    const s=l.shape,ax=l.t?2:3,c=s[ax],size=s[0]*s[1]*s[2]*s[3];
+    const sc=new Float32Array(buf,o,c);o+=4*c;const b=new Float32Array(buf,o,c);o+=4*c;const q=new Int8Array(buf,o,size);o+=size;o+=(4-o%4)%4;
+    const f=new Float32Array(size),last=s[3];
+    for(let i=0;i<size;i++)f[i]=q[i]*sc[l.t?Math.floor(i/last)%c:i%c];
+    return{k:tf.tensor4d(f,s),b:tf.tensor1d(b.slice())}});
+  return M[k]=meta}
+function forward(w,x){return tf.tidy(()=>{let i=0;
+  const conv=(x,act='relu')=>{const l=w[i++],y=tf.add(tf.conv2d(x,l.k,1,'same'),l.b);return act==='relu'?tf.relu(y):tf.sigmoid(y)};
+  const block=x=>conv(conv(x)),sk=[];let y=x;
+  for(let d=0;d<4;d++){y=block(y);sk.push(y);y=tf.maxPool(y,2,2,'valid')}
+  y=block(y);
+  for(let d=0;d<4;d++){const l=w[i++],s=sk.pop();y=tf.add(tf.conv2dTranspose(y,l.k,[1,s.shape[1],s.shape[2],l.k.shape[2]],2,'same'),l.b);y=block(tf.concat([y,s],3))}
+  return conv(y,'sig')})}
+// Antialiased bilinear resize, the same method as Pillow in training
+function resize(d,w,h){
+  const pass=(src,sw,sh,out)=>{const r=new Float32Array(out*sh*3),sc=sw/out,su=Math.max(sc,1);
+    for(let x=0;x<out;x++){const c=(x+.5)*sc,a=Math.max(0,Math.floor(c-su+.5)),b=Math.min(sw,Math.floor(c+su+.5)),ws=[];let t=0;
+      for(let j=a;j<b;j++){const v=Math.max(0,1-Math.abs((j+.5-c)/su));ws.push(v);t+=v}
+      for(let y=0;y<sh;y++)for(let ch=0;ch<3;ch++){let v=0;for(let j=a;j<b;j++)v+=src[(y*sw+j)*3+ch]*ws[j-a];r[(y*out+x)*3+ch]=Math.round(v/t)}}
+    return r};
+  const flip=(s,w,h)=>{const r=new Float32Array(s.length);for(let y=0;y<h;y++)for(let x=0;x<w;x++)for(let c=0;c<3;c++)r[(x*h+y)*3+c]=s[(y*w+x)*3+c];return r};
+  const rgb=new Float32Array(w*h*3);for(let i=0;i<w*h;i++)for(let c=0;c<3;c++)rgb[i*3+c]=d[i*4+c];
+  return flip(pass(flip(pass(rgb,w,h,N),N,h),h,N,N),N,N).map(v=>v/255)}
+const img=u=>new Promise((ok,no)=>{const i=new Image;i.onload=()=>ok(i);i.onerror=()=>no(Error('This file could not be read as an image.'));i.src=u});
+function px(i,w,h){const c=document.createElement('canvas');c.width=w;c.height=h;const g=c.getContext('2d',{willReadFrequently:true});g.fillStyle='#fff';g.fillRect(0,0,w,h);g.drawImage(i,0,0,w,h);return g.getImageData(0,0,w,h).data}
+async function predict(url,mask){
+  const id=++run,k=kind;try{
+    const m=await load(k);if(id!==run)return;say('Running the U-Net…');
+    const i=await img(url),s=Math.min(1,1600/Math.max(i.width,i.height)),w=Math.round(i.width*s),h=Math.round(i.height*s);
+    const x=resize(px(i,w,h),w,h),t0=performance.now();
+    const t=tf.tensor4d(x,[1,N,N,3]),o=forward(m.w,t),p=await o.data();t.dispose();o.dispose();if(id!==run)return;
+    let gt=null;if(mask){const d=px(await img(mask),N,N);gt=Uint8Array.from({length:N*N},(_,j)=>d[j*4]>127?1:0)}
+    if(id!==run)return;cur={i,p,gt};draw();say(`Done in ${Math.round(performance.now()-t0)} ms.`+(gt?'':' No ground truth for this image, so Dice and IoU cannot be measured.'));
+  }catch(e){if(id===run)say('Something went wrong: '+e.message)}}
+function draw(){if(!cur)return;const{i,p,gt}=cur,T=+$('thr').value;$('tv').textContent=T.toFixed(2);
+  const S=384,paint=(id,f)=>{const c=$(id);c.width=c.height=N;const g=c.getContext('2d'),d=g.createImageData(N,N);for(let j=0;j<N*N;j++){const v=f(j);d.data.set([v[0],v[1],v[2],255],j*4)}g.putImageData(d,0,0);c.style.imageRendering='pixelated'};
+  const c0=$('c0');c0.width=c0.height=S;c0.getContext('2d').drawImage(i,0,0,S,S);
+  const W=[255,255,255],B=[0,0,0];paint('c1',j=>gt?(gt[j]?W:B):[70,70,74]);$('gtcap').textContent=gt?'Ground-truth mask':'Ground truth: none for uploads';
+  let I=0,A=0,G=0;for(let j=0;j<N*N;j++){const a=p[j]>=T;A+=a;if(gt){G+=gt[j];I+=a&&gt[j]}}
+  paint('c2',j=>p[j]>=T?W:B);
+  const o=$('c3');o.width=o.height=S;const g=o.getContext('2d');g.drawImage(i,0,0,S,S);const l=document.createElement('canvas');l.width=l.height=N;const lg=l.getContext('2d'),d=lg.createImageData(N,N);
+  for(let j=0;j<N*N;j++){const a=p[j]>=T,c=!gt?(a?[255,79,0,140]:0):a&&gt[j]?[0,190,110,130]:a?[255,79,0,170]:gt[j]?[60,120,255,170]:0;if(c)d.data.set(c,j*4)}
+  lg.putImageData(d,0,0);g.imageSmoothingEnabled=false;g.drawImage(l,0,0,S,S);
+  $('ovcap').textContent=gt?'Overlay: green correct, orange false positive, blue missed':'Overlay: orange is the prediction';
+  $('dice').textContent=gt?(A+G?2*I/(A+G):1).toFixed(3):'–';$('iou').textContent=gt?(A+G-I?I/(A+G-I):1).toFixed(3):'–';$('area').textContent=(100*A/N/N).toFixed(1)+'%'}
+const press=(box,b)=>box.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b));
+async function pick(k){kind=k;run++;press($('tabs'),$('tab-'+k));const id=run,m=await(await fetch(`models/${k}.json`)).json();if(id!==run)return;const s=$('strip');s.replaceChildren();
+  m.samples.forEach((q,n)=>{const b=document.createElement('button'),i=document.createElement('img');i.src=`samples/${q.file}.jpg`;i.alt='Test image '+q.name;b.title=q.name;b.append(i);b.addEventListener('click',()=>{press(s,b);predict(i.src,`samples/${q.file}-mask.png`)});s.append(b);if(!n)b.click()})}
+for(const k in KINDS){const b=document.createElement('button');b.id='tab-'+k;b.textContent=KINDS[k];b.addEventListener('click',()=>pick(k).catch(e=>say(e.message)));$('tabs').append(b)}
+$('thr').addEventListener('input',draw);
+$('file').addEventListener('change',e=>{const f=e.target.files[0];if(!f)return;press($('strip'),null);const u=URL.createObjectURL(f);predict(u,null).finally(()=>URL.revokeObjectURL(u));e.target.value=''});
+if(window.tf)pick('pedestrian').catch(e=>say(e.message));else say('The TensorFlow.js library did not load. Check the connection and reload.');
+}</script></body></html>
