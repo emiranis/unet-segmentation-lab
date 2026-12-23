@@ -64,11 +64,15 @@ input[type=range]{width:min(320px,100%);height:44px;accent-color:var(--acc)}#sta
 <p class="mut">Not a medical device. Data: <a href="https://www.cis.upenn.edu/~jshi/ped_html/">Penn-Fudan Pedestrian</a>; <a href="https://doi.org/10.5281/zenodo.7272660">Annotated Ultrasound Liver images</a>, Xu et al. 2022, CC BY 4.0. Model: <a href="https://doi.org/10.1007/978-3-319-24574-4_28">Ronneberger et al. 2015</a>.</p>
 </main>
 <script src="lib/tf.js"></script>
+<script src="lib/tf-wasm.js"></script>
 <script>{
 const N=128,$=i=>document.getElementById(i),KINDS={pedestrian:'Pedestrians',liver:'Liver ultrasound'},M={};
 let kind='pedestrian',cur=null,run=0;
 const say=t=>$('status').textContent=t;
+// WebGL when there is a graphics card, WebAssembly otherwise (plain JavaScript is about 20 times slower)
+const ready=!window.tf?null:(async()=>{await tf.ready();if(tf.getBackend()!=='webgl')try{tf.wasm.setThreadsCount(1);tf.wasm.setWasmPaths('lib/');await tf.setBackend('wasm')}catch(e){await tf.setBackend('cpu')}})();
 async function load(k){
+  await ready;
   if(M[k])return M[k];
   const meta=await(await fetch(`models/${k}.json`)).json();
   const r=await fetch(`models/${k}-weights.json`);if(!r.ok)throw Error('weights '+r.status);
